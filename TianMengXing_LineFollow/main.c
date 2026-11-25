@@ -16,6 +16,7 @@ volatile int32_t g_target_a_x10, g_target_b_x10;
 volatile uint32_t g_duty_a, g_duty_b; /* Permille: 400 = 40%. */
 volatile uint32_t g_stall_motor;     /* 1=A, 2=B */
 volatile uint32_t g_curve_mode;
+volatile int32_t g_pwm_target_a, g_pwm_target_b;
 /* Set to 1 while stopped for a straight-line speed-loop bench test. */
 volatile uint32_t g_test_mode=0;
 
@@ -45,8 +46,6 @@ static uint32_t speed_time, previous_count_a, previous_count_b;
 static uint32_t last_motion_a, last_motion_b, run_start;
 static uint32_t phase_baseline[4];
 static uint32_t lost_ms, ambiguous_ms;
-static int32_t previous_line, filtered_derivative;
-static bool line_initialized;
 
 static uint8_t encoder_bits(uint32_t pins, uint32_t a, uint32_t b)
 {
@@ -113,6 +112,7 @@ static void stop_car(uint32_t reason)
 {
     g_state = reason;
     g_target_a_x10 = g_target_b_x10 = 0;
+    g_pwm_target_a = g_pwm_target_b = 0;
     pi_a = (SpeedPI){0};
     pi_b = (SpeedPI){0};
     publish_pwm(0, 0);
@@ -129,13 +129,15 @@ static void sample_line(void)
         b & DL_GPIO_PIN_27, a & DL_GPIO_PIN_31
     };
     uint32_t count = 0, mask = 0;
+    /* Nonlinear sensor weights inspired by the referenced single-loop PD article. */
+    static const int16_t weights[8] = {-3000, -1000, -500, -150, 150, 500, 1000, 3000};
     int32_t weighted = 0;
     for (uint32_t i = 0; i < 8U; ++i) {
         bool black = levels[i] == 0U;
         g_input_level[i] = black ? 0U : 1U;
         g_black[i] = black ? 1U : 0U;
         if (black) {
-            weighted += (int32_t)i * 1000 - 3500;
+            weighted += weights[i];
             mask |= 1U << i;
             ++count;
         }
@@ -173,8 +175,6 @@ static void start_car(void)
     lost_ms = ambiguous_ms = 0U;
     g_stall_motor = 0U;
     for (uint32_t i = 0; i < 4U; ++i) phase_baseline[i] = g_encoder_phase_edges[i];
-    line_initialized = false;
-    filtered_derivative = 0;
     g_trace_next = g_trace_count = 0U;
     g_state = 1U;
 }
@@ -190,26 +190,22 @@ static void update_line_targets(void)
     ambiguous_ms = g_black_count == 8U ? ambiguous_ms + CONTROL_PERIOD_MS : 0U;
     if (lost_ms >= LINE_LOST_STOP_MS) { stop_car(2U); return; }
     if (ambiguous_ms >= AMBIGUOUS_LINE_STOP_MS) { stop_car(4U); return; }
-    if (!line_initialized) {
-        g_filtered_error = g_line_error;
-        previous_line = g_line_error;
-        line_initialized = true;
-    } else if (g_black_count > 0U && g_black_count < 8U) {
-        g_filtered_error += (g_line_error - g_filtered_error) / 2;
-    }
-    int32_t error = g_filtered_error;
-    filtered_derivative += (error - previous_line - filtered_derivative) / 4;
-    previous_line = error;
-    int32_t left, right;
-    line_targets(error, filtered_derivative, &left, &right);
-    /* Trace flag only: one sensor pitch or more away from center. */
-    g_curve_mode = magnitude(error) >= 1000;
+    int32_t turn = line_pattern_turn(g_black_mask);
+    int32_t turn_limit = LINE_BASE_PWM - LINE_MIN_PWM;
+    turn_limit = limit(turn_limit, 0, MAX_PWM - LINE_BASE_PWM);
+    turn = limit(turn, -turn_limit, turn_limit);
+    int32_t left = LINE_BASE_PWM + turn;
+    int32_t right = limit(LINE_BASE_PWM - turn + RIGHT_PWM_TRIM,
+                          LINE_MIN_PWM, MAX_PWM);
+    g_filtered_error = g_line_error;
+    g_curve_mode = turn != 0;
     if (g_black_count == 0U || g_black_count == 8U) {
-        left = limit(left, MIN_WHEEL_RPM_X10, UNCERTAIN_RPM_X10);
-        right = limit(right, MIN_WHEEL_RPM_X10, UNCERTAIN_RPM_X10);
+        left = limit(left, LINE_MIN_PWM, LINE_BASE_PWM);
+        right = limit(right, LINE_MIN_PWM, LINE_BASE_PWM);
     }
-    g_target_a_x10 = MOTOR_A_IS_LEFT ? left : right;
-    g_target_b_x10 = MOTOR_A_IS_LEFT ? right : left;
+    g_target_a_x10 = g_target_b_x10 = 0; /* No RPM setpoint in direct PWM mode. */
+    g_pwm_target_a = MOTOR_A_IS_LEFT ? left : right;
+    g_pwm_target_b = MOTOR_A_IS_LEFT ? right : left;
 }
 
 static void record_bench_stats(uint32_t now)
@@ -273,8 +269,16 @@ static void update_speed(uint32_t now)
         return;
     }
     if (dt > COMMAND_TIMEOUT_MS) { stop_car(3U); return; }
-    publish_pwm(speed_pi(&pi_a, g_target_a_x10, g_rpm_a_x10, dt, now - run_start),
-                speed_pi(&pi_b, g_target_b_x10, g_rpm_b_x10, dt, now - run_start));
+    if (g_test_mode == 1U) {
+        publish_pwm(speed_pi(&pi_a, g_target_a_x10, g_rpm_a_x10, dt, now - run_start),
+                    speed_pi(&pi_b, g_target_b_x10, g_rpm_b_x10, dt, now - run_start));
+    } else {
+        int32_t step = LINE_PWM_STEP * (int32_t)dt / SPEED_PERIOD_MS;
+        int32_t duty_a = (int32_t)g_duty_a;
+        int32_t duty_b = (int32_t)g_duty_b;
+        publish_pwm(duty_a + limit(g_pwm_target_a - duty_a, -step, step),
+                    duty_b + limit(g_pwm_target_b - duty_b, -step, step));
+    }
     record_bench_stats(now);
 }
 

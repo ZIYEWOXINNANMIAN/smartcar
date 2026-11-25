@@ -8,11 +8,18 @@
 #define STRAIGHT_RPM_X10 350
 #define UNCERTAIN_RPM_X10 180
 #define MIN_WHEEL_RPM_X10 100
-/* PD output is the full left-right speed difference, in tenths of RPM. */
-#define LINE_KP 85
+/* Single-loop line PD output in PWM permille, sampled every 5 ms. */
+#define LINE_KP 100
 #define LINE_KD 300
-#define LINE_D_MAX_RPM_X10 40
-#define LINE_CENTER_DEADBAND 150
+#define LINE_D_MAX_PWM 60
+#define LINE_TURN_INNER_PWM 80
+#define LINE_TURN_OUTER_PWM 180
+#define LINE_TURN_BOTH_PWM 220
+#define LINE_BASE_PWM 350
+/* Right wheel compensation in PWM permille: 30 adds 3 percentage points. */
+#define RIGHT_PWM_TRIM 30
+#define LINE_MIN_PWM 100
+#define LINE_PWM_STEP 60
 #define CONTROL_PERIOD_MS 5U
 #define SPEED_PERIOD_MS 20U
 #define ACCEL_RPM_X10_PER_SECOND 800

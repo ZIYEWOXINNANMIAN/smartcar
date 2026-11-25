@@ -44,15 +44,18 @@ static inline int32_t speed_pi(SpeedPI *pi, int32_t target, int32_t measured,
     return limit(command, 0, MAX_PWM);
 }
 
-static inline void line_targets(int32_t error, int32_t derivative,
-                                int32_t *left, int32_t *right)
+/* Bit 0 is channel 1. A set bit means black (lamp off).
+ * Center channels 3..6 do not contribute to steering.
+ */
+static inline int32_t line_pattern_turn(uint32_t mask)
 {
-    error -= limit(error, -LINE_CENTER_DEADBAND, LINE_CENTER_DEADBAND);
-    int32_t d_term = limit(LINE_KD * derivative / 1000,
-                           -LINE_D_MAX_RPM_X10, LINE_D_MAX_RPM_X10);
-    int32_t max_gap = STRAIGHT_RPM_X10 - MIN_WHEEL_RPM_X10;
-    int32_t gap = limit(LINE_KP * error / 1000 + d_term, -max_gap, max_gap);
-    *left = STRAIGHT_RPM_X10 + limit(gap, -max_gap, 0);
-    *right = STRAIGHT_RPM_X10 - limit(gap, 0, max_gap);
+    static const int32_t left_strength[4] = {
+        0, LINE_TURN_OUTER_PWM, LINE_TURN_INNER_PWM, LINE_TURN_BOTH_PWM
+    };
+    static const int32_t right_strength[4] = {
+        0, LINE_TURN_INNER_PWM, LINE_TURN_OUTER_PWM, LINE_TURN_BOTH_PWM
+    };
+    int32_t turn = right_strength[(mask >> 6) & 3U] - left_strength[mask & 3U];
+    return SENSOR_CH1_IS_LEFT ? turn : -turn;
 }
 #endif
