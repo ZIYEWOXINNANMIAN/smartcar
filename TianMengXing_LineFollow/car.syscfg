@@ -1,0 +1,36 @@
+//@cliArgs --device "MSPM0G350X" --package "LQFP-64(PM)" --part "Default"
+//@v2CliArgs --device "MSPM0G3507" --package "LQFP-64(PM)"
+scripting.addModule("/ti/driverlib/Board", {}, false);
+const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");
+const GPIO = scripting.addModule("/ti/driverlib/GPIO", {}, false);
+
+function pins(name, port, assignments, input) {
+    const group = GPIO.addInstance();
+    group.$name = name;
+    group.port = port;
+    group.associatedPins.create(assignments.length);
+    assignments.forEach(function(assignment, index) {
+        const pin = group.associatedPins[index];
+        pin.$name = assignment[0];
+        pin.assignedPin = assignment[1];
+        pin.direction = input ? "INPUT" : "OUTPUT";
+    });
+    return group;
+}
+
+pins("MOTOR_A", "PORTA", [["AIN1", "17"], ["AIN2", "16"]], false);
+pins("MOTOR_B", "PORTB", [["BIN1", "19"], ["BIN2", "18"]], false);
+const button = pins("BUTTON", "PORTA", [["SW2", "30"]], true);
+button.associatedPins[0].internalResistor = "PULL_UP";
+pins("SENSOR_A", "PORTA", [["CH2", "25"], ["CH3", "24"],
+    ["CH5", "15"], ["CH8", "31"]], true);
+pins("SENSOR_B", "PORTB", [["CH1", "25"], ["CH4", "24"],
+    ["CH6", "26"], ["CH7", "27"]], true);
+const enc = pins("ENCODERS", "PORTB", [["EA1", "3"], ["EB1", "2"],
+    ["EA2", "11"], ["EB2", "14"]], true);
+enc.associatedPins.forEach(function(pin) {
+    pin.interruptEn = true;
+    pin.polarity = "RISE_FALL";
+});
+SYSCTL.forceDefaultClkConfig = true;
+SYSCTL.clockTreeEn = true;
