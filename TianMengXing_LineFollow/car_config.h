@@ -13,9 +13,9 @@
 #define LINE_KD 300
 #define LINE_D_MAX_PWM 60
 /* Channel weights from center to the outermost sensor, error scaled by 1000. */
-#define LINE_WEIGHT_CENTER 400
-#define LINE_WEIGHT_INNER 400
-#define LINE_WEIGHT_MIDDLE 2200
+#define LINE_WEIGHT_CENTER 600
+#define LINE_WEIGHT_INNER 600
+#define LINE_WEIGHT_MIDDLE 2600
 #define LINE_WEIGHT_OUTER 2800
 #define LINE_BASE_PWM 400
 /* Right wheel compensation in PWM permille: 33 adds 3.3 percentage points. */
