@@ -44,18 +44,36 @@ static inline int32_t speed_pi(SpeedPI *pi, int32_t target, int32_t measured,
     return limit(command, 0, MAX_PWM);
 }
 
-/* Bit 0 is channel 1. A set bit means black (lamp off).
- * Center channels 3..6 do not contribute to steering.
- */
-static inline int32_t line_pattern_turn(uint32_t mask)
+/* Average the weights of all black sensors; bit 0 is channel 1. */
+static inline int32_t line_weighted_error(uint32_t mask)
 {
-    static const int32_t left_strength[4] = {
-        0, LINE_TURN_OUTER_PWM, LINE_TURN_INNER_PWM, LINE_TURN_BOTH_PWM
+    const int32_t weights[8] = {
+        -LINE_WEIGHT_OUTER, -LINE_WEIGHT_MIDDLE, -LINE_WEIGHT_INNER,
+        -LINE_WEIGHT_CENTER, LINE_WEIGHT_CENTER, LINE_WEIGHT_INNER,
+        LINE_WEIGHT_MIDDLE, LINE_WEIGHT_OUTER
     };
-    static const int32_t right_strength[4] = {
-        0, LINE_TURN_INNER_PWM, LINE_TURN_OUTER_PWM, LINE_TURN_BOTH_PWM
-    };
-    int32_t turn = right_strength[(mask >> 6) & 3U] - left_strength[mask & 3U];
-    return SENSOR_CH1_IS_LEFT ? turn : -turn;
+    int32_t sum = 0, count = 0;
+    for (uint32_t i = 0; i < 8U; ++i) {
+        if ((mask & (1U << i)) != 0U) {
+            sum += weights[i];
+            ++count;
+        }
+    }
+    int32_t error = count != 0 ? sum / count : 0;
+    return SENSOR_CH1_IS_LEFT ? error : -error;
+}
+typedef struct {
+    int32_t previous_error;
+    int32_t derivative;
+} LinePD;
+
+/* Position PD with filtered derivative, sampled every 5 ms. */
+static inline int32_t line_pd(LinePD *pd, int32_t error)
+{
+    pd->derivative += (error - pd->previous_error - pd->derivative) / 4;
+    pd->previous_error = error;
+    int32_t d_term = limit(LINE_KD * pd->derivative / 1000,
+                          -LINE_D_MAX_PWM, LINE_D_MAX_PWM);
+    return LINE_KP * error / 1000 + d_term;
 }
 #endif

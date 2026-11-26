@@ -12,12 +12,14 @@
 #define LINE_KP 100
 #define LINE_KD 300
 #define LINE_D_MAX_PWM 60
-#define LINE_TURN_INNER_PWM 80
-#define LINE_TURN_OUTER_PWM 180
-#define LINE_TURN_BOTH_PWM 220
-#define LINE_BASE_PWM 350
-/* Right wheel compensation in PWM permille: 30 adds 3 percentage points. */
-#define RIGHT_PWM_TRIM 30
+/* Channel weights from center to the outermost sensor, error scaled by 1000. */
+#define LINE_WEIGHT_CENTER 400
+#define LINE_WEIGHT_INNER 400
+#define LINE_WEIGHT_MIDDLE 2200
+#define LINE_WEIGHT_OUTER 2800
+#define LINE_BASE_PWM 400
+/* Right wheel compensation in PWM permille: 33 adds 3.3 percentage points. */
+#define RIGHT_PWM_TRIM 33
 #define LINE_MIN_PWM 100
 #define LINE_PWM_STEP 60
 #define CONTROL_PERIOD_MS 5U
