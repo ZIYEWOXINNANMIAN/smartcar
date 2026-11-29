@@ -23,7 +23,7 @@
 #define LINE_MIN_PWM 100
 #define LINE_CURVE_ENTER_MS 15U
 #define LINE_CURVE_EXIT_MS 180U
-#define LINE_CURVE_BASE_PERCENT 65
+#define LINE_CURVE_BASE_PERCENT 60
 #define LINE_PWM_PERIOD_MS 10U
 #define LINE_PWM_STEP 30 /* Maximum PWM change per line output update. */
 #define CONTROL_PERIOD_MS 5U
