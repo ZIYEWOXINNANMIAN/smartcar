@@ -47,6 +47,17 @@ static inline int32_t speed_pi(SpeedPI *pi, int32_t target, int32_t measured,
 /* Average the weights of all black sensors; bit 0 is channel 1. */
 static inline int32_t line_weighted_error(uint32_t mask)
 {
+    uint32_t center = mask & 0x3CU; /* Channels 3 through 6. */
+    if (center != 0U) {
+        /* Each side has two outer channels. Follow up to two adjacent
+         * black channels out from the center. */
+        uint32_t connected = center;
+        for (uint32_t i = 0; i < 2U; ++i) {
+            connected |= mask & ((connected << 1) | (connected >> 1));
+        }
+        mask = connected;
+    }
+
     const int32_t weights[8] = {
         -LINE_WEIGHT_OUTER, -LINE_WEIGHT_MIDDLE, -LINE_WEIGHT_INNER,
         -LINE_WEIGHT_CENTER, LINE_WEIGHT_CENTER, LINE_WEIGHT_INNER,

@@ -44,9 +44,12 @@ static SpeedPI pi_a, pi_b;
 static LinePD line_controller;
 static uint8_t encoder_previous_a, encoder_previous_b;
 static uint32_t speed_time, previous_count_a, previous_count_b;
+static uint32_t line_pwm_time;
 static uint32_t last_motion_a, last_motion_b, run_start;
 static uint32_t phase_baseline[4];
 static uint32_t lost_ms, ambiguous_ms;
+static uint32_t previous_curve_mask, edge_since[2], center_since;
+static bool center_seen;
 
 static uint8_t encoder_bits(uint32_t pins, uint32_t a, uint32_t b)
 {
@@ -166,7 +169,10 @@ static void start_car(void)
     pi_a = (SpeedPI){.ramp = MIN_WHEEL_RPM_X10};
     pi_b = (SpeedPI){.ramp = MIN_WHEEL_RPM_X10};
     run_start = g_milliseconds;
+    line_pwm_time = run_start;
     g_curve_mode = 0U;
+    previous_curve_mask = 0U;
+    center_seen = false;
     line_controller = (LinePD){.previous_error = g_line_error};
     last_motion_a = last_motion_b = run_start;
     lost_ms = ambiguous_ms = 0U;
@@ -174,6 +180,28 @@ static void start_car(void)
     for (uint32_t i = 0; i < 4U; ++i) phase_baseline[i] = g_encoder_phase_edges[i];
     g_trace_next = g_trace_count = 0U;
     g_state = 1U;
+}
+
+static void update_curve_mode(uint32_t now)
+{
+    const uint32_t edge_bits[] = {1U << 1, 1U << 6}; /* Channels 2 and 7. */
+    uint32_t mask = g_black_mask;
+    uint32_t edge_mask = g_black_count < 8U ? mask : 0U;
+
+    for (uint32_t i = 0; i < 2U; ++i) {
+        uint32_t bit = edge_bits[i];
+        if ((edge_mask & bit) == 0U) continue;
+        if ((previous_curve_mask & bit) == 0U) edge_since[i] = now;
+        if ((uint32_t)(now - edge_since[i]) >= LINE_CURVE_ENTER_MS) g_curve_mode = 1U;
+    }
+    previous_curve_mask = edge_mask;
+
+    bool center_only = mask != 0U && (mask & 0xC3U) == 0U;
+    if (center_only) {
+        if (!center_seen) center_since = now;
+        if ((uint32_t)(now - center_since) >= LINE_CURVE_EXIT_MS) g_curve_mode = 0U;
+    }
+    center_seen = center_only;
 }
 
 static void update_line_targets(void)
@@ -187,18 +215,24 @@ static void update_line_targets(void)
     ambiguous_ms = g_black_count == 8U ? ambiguous_ms + CONTROL_PERIOD_MS : 0U;
     if (lost_ms >= LINE_LOST_STOP_MS) { stop_car(2U); return; }
     if (ambiguous_ms >= AMBIGUOUS_LINE_STOP_MS) { stop_car(4U); return; }
+    update_curve_mode(g_milliseconds);
+    int32_t left_base = LINE_BASE_PWM;
+    int32_t right_base = LINE_BASE_PWM + RIGHT_PWM_TRIM;
+    if (g_curve_mode != 0U) {
+        left_base = left_base * LINE_CURVE_BASE_PERCENT / 100;
+        right_base = right_base * LINE_CURVE_BASE_PERCENT / 100;
+    }
     int32_t turn = line_pd(&line_controller, g_line_error);
-    int32_t turn_limit = LINE_BASE_PWM - LINE_MIN_PWM;
-    turn_limit = limit(turn_limit, 0, MAX_PWM - LINE_BASE_PWM - RIGHT_PWM_TRIM);
+    int32_t turn_limit = limit(left_base - LINE_MIN_PWM, 0, right_base - LINE_MIN_PWM);
+    turn_limit = limit(turn_limit, 0, MAX_PWM - left_base);
+    turn_limit = limit(turn_limit, 0, MAX_PWM - right_base);
     turn = limit(turn, -turn_limit, turn_limit);
-    int32_t left = LINE_BASE_PWM + turn;
-    int32_t right = limit(LINE_BASE_PWM - turn + RIGHT_PWM_TRIM,
-                          LINE_MIN_PWM, MAX_PWM);
+    int32_t left = left_base + turn;
+    int32_t right = right_base - turn;
     g_filtered_error = g_line_error;
-    g_curve_mode = turn != 0;
     if (g_black_count == 0U || g_black_count == 8U) {
-        left = limit(left, LINE_MIN_PWM, LINE_BASE_PWM);
-        right = limit(right, LINE_MIN_PWM, LINE_BASE_PWM + RIGHT_PWM_TRIM);
+        left = limit(left, LINE_MIN_PWM, left_base);
+        right = limit(right, LINE_MIN_PWM, right_base);
     }
     g_target_a_x10 = g_target_b_x10 = 0; /* No RPM setpoint in direct PWM mode. */
     g_pwm_target_a = MOTOR_A_IS_LEFT ? left : right;
@@ -271,14 +305,20 @@ static void update_speed(void)
     if (g_test_mode == 1U) {
         publish_pwm(speed_pi(&pi_a, g_target_a_x10, g_rpm_a_x10, dt, now - run_start),
                     speed_pi(&pi_b, g_target_b_x10, g_rpm_b_x10, dt, now - run_start));
-    } else {
-        int32_t step = LINE_PWM_STEP * (int32_t)dt / SPEED_PERIOD_MS;
-        int32_t duty_a = (int32_t)g_duty_a;
-        int32_t duty_b = (int32_t)g_duty_b;
-        publish_pwm(duty_a + limit(g_pwm_target_a - duty_a, -step, step),
-                    duty_b + limit(g_pwm_target_b - duty_b, -step, step));
     }
     record_bench_stats(now);
+}
+
+static void update_line_pwm(void)
+{
+    uint32_t now = g_milliseconds;
+    if ((uint32_t)(now - line_pwm_time) < LINE_PWM_PERIOD_MS) return;
+    line_pwm_time = now;
+
+    int32_t duty_a = (int32_t)g_duty_a;
+    int32_t duty_b = (int32_t)g_duty_b;
+    publish_pwm(duty_a + limit(g_pwm_target_a - duty_a, -LINE_PWM_STEP, LINE_PWM_STEP),
+                duty_b + limit(g_pwm_target_b - duty_b, -LINE_PWM_STEP, LINE_PWM_STEP));
 }
 
 static void record_trace(void)
@@ -325,6 +365,7 @@ int main(void)
         }
         if (g_state == 1U) update_line_targets();
         update_speed();
+        if (g_state == 1U && g_test_mode != 1U) update_line_pwm();
         command_timestamp = g_milliseconds;
         ++g_control_cycles;
         if ((previous_state == 1U && g_state != 1U) ||
