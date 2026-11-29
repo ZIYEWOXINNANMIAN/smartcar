@@ -17,9 +17,9 @@
 #define LINE_WEIGHT_INNER 600
 #define LINE_WEIGHT_MIDDLE 2600
 #define LINE_WEIGHT_OUTER 2800
-#define LINE_BASE_PWM 400
-/* Right wheel compensation in PWM permille: 33 adds 3.3 percentage points. */
-#define RIGHT_PWM_TRIM 33
+#define LINE_BASE_PWM 350
+/* Right wheel compensation in PWM permille: 30 adds 3 percentage points. */
+#define RIGHT_PWM_TRIM 30
 #define LINE_MIN_PWM 100
 #define LINE_PWM_STEP 60
 #define CONTROL_PERIOD_MS 5U
